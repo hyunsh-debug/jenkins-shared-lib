@@ -1,0 +1,98 @@
+- name: Patch Java cacerts with new certificates
+  hosts: all
+  vars:
+    jdk_base: "/home/{{ ansible_user }}/infra-tools/apps"
+    jdk_versions:
+      - { symlink: "jdk6", asis_target: "jdk1.6.0_45", tobe_target: "jdk1.6.0_45-certG2" }
+      - { symlink: "jdk7", asis_target: "jdk1.7.0_79", tobe_target: "jdk1.7.0_79-certG2" }
+
+  pre_tasks:
+    - name: Check asis_target
+      stat:
+        path: "{{ jdk_base }}/{{ item.asis_target }}"
+      loop: "{{ jdk_versions }}"
+      register: asis_target_stat
+    - name: Fail if any JDK does not exist
+      fail:
+        msg: "JDK  does not exist for: {{ item.item.asis_target }}"
+      when: not item.stat.exists
+      loop: "{{ asis_target_stat.results }}"
+
+  tasks:
+    - name: Remove existing symbolic links
+      file:
+        path: "{{ jdk_base }}/{{ item.symlink }}"
+        state: absent
+      ignore_errors: yes
+      loop: "{{ jdk_versions }}"
+    - name: Copy jdk directories using shell command
+      shell: >
+        rm -rf {{ jdk_base }}/{{ item.tobe_target }} &&
+        cp -r {{ jdk_base }}/{{ item.asis_target }} {{ jdk_base }}/{{ item.tobe_target }}
+      loop: "{{ jdk_versions }}"
+
+    - block:
+        - name: Copy local certificates to remote server
+          copy:
+            src: "{{ item.cert_src }}"
+            dest: "{{ item.cert_dest }}"
+            mode: "0644"
+          loop: "{{ certs }}"
+      rescue:
+        - name: Rollback (Cert copy failure)=> Remove copied jdk directories
+          file:
+            path: "{{ jdk_base }}/{{ item.tobe_target }}"
+            state: absent
+          loop: "{{ jdk_versions }}"
+        - name: Rollback (Cert copy failure)=> Restore symbolic links from asis_target
+          file:
+            src: "{{ jdk_base }}/{{ item.asis_target }}"
+            dest: "{{ jdk_base }}/{{ item.symlink }}"
+            state: link
+          loop: "{{ jdk_versions }}"
+        - name: Fail certificate copy step and rollback complete
+          fail:
+            msg: "Copy certificates failed. Rolled back copied jdk directories and restored symbolic links."
+
+    - block:
+        - name: Add certificates to cacerts using keytool
+          shell: >
+            {{ jdk_base }}/{{ item.0.tobe_target }}/bin/keytool -import
+            -file {{ item.1.cert_dest }}
+            -keystore {{ jdk_base }}/{{ item.0.tobe_target }}/jre/lib/security/cacerts
+            -alias {{ item.1.alias }} -storepass changeit -noprompt
+          loop: "{{ jdk_versions | product(certs) | list }}"
+      rescue:
+        - name: Rollback (keytool failure)=> Remove transferred certificates
+          file:
+            path: "{{ item.cert_dest }}"
+            state: absent
+          loop: "{{ certs }}"
+        - name: Rollback (keytool failure)=> Remove copied jdk directories
+          file:
+            path: "{{ jdk_base }}/{{ item.tobe_target }}"
+            state: absent
+          loop: "{{ jdk_versions }}"
+        - name: Rollback (keytool failure)=> Restore symbolic links from asis_target
+          file:
+            src: "{{ jdk_base }}/{{ item.asis_target }}"
+            dest: "{{ jdk_base }}/{{ item.symlink }}"
+            state: link
+          loop: "{{ jdk_versions }}"
+        - name: Fail keytool step and rollback complete
+          fail:
+            msg: "Add certificates failed. Rolled back certificate copy, jdk directories and restored symbolic links."
+
+    - name: Create symbolic links for jdk (final state)
+      file:
+        src: "{{ item.tobe_target }}"
+        dest: "{{ jdk_base }}/{{ item.symlink }}"
+        state: link
+        follow: false
+      loop: "{{ jdk_versions }}"
+
+    - name: "Clean up transferred certificate files"
+      file:
+        path: "{{ item.cert_dest }}"
+        state: absent
+      loop: "{{ certs }}"

@@ -1,0 +1,28 @@
+all:
+  children:
+    host_name1:
+      hosts:
+        user1:
+          ansible_host: 127.0.0.1
+          ansible_user: user1
+          ansible_password: user1@123
+        user2:
+          ansible_host: x.x.x.x
+          ansible_user: user2
+          ansible_password: user2@123
+    host_name2:
+      hosts:
+        user3:
+          ansible_host: x.x.x.x
+          ansible_user: user3
+          ansible_password: user3@123
+    host_name3:
+      hosts:
+        user4:
+          ansible_host: x.x.x.x
+          ansible_user: user4
+          ansible_password: user4@123
+        user5:
+          ansible_host: x.x.x.x
+          ansible_user: user5
+          ansible_password: user5@123
